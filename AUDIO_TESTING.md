@@ -25,7 +25,22 @@ The signal container sets `--ulimit rtprio=88:88`, matching the receiver service
 
 ## Profile session coverage
 
-Version 3 additionally runs `smoke_sessions.py` with real Snapclient 0.35 Pulse inputs and a real Snapserver. It verifies independent streams, fresh standby audio, simultaneous tones, RTP as another input, confirmed mute and unchanged healthy processes. Control and digital silence limits remain 250 ms. Full local runs require Podman and the built `syren-snapserver-check` image. CI uses checksum pinned native Snapclient and Snapserver 0.35 binaries with `SYREN_SIGNAL_NATIVE=1`; the separate server image gate still tests the production patches.
+Version 3 additionally runs `smoke_sessions.py` with real Snapclient 0.35 Pulse inputs and a real Snapserver. It verifies independent streams, fresh standby audio, simultaneous tones, RTP as another input, confirmed mute and unchanged healthy processes. Control and digital silence limits remain 250 ms. Full local runs require Podman and the built `syren-snapserver-check` image. CI builds the patched Pulse client for AMD64 and ARM64, then uses the AMD64 package and a checksum pinned Snapserver with `SYREN_SIGNAL_NATIVE=1`. The server image gate tests the production server patches.
+
+### Snapclient on the players
+
+The `linux/audio/snapclient` build uses Snapcast 0.35.0 at revision `f1237347`. Its `syren1` patch gives handshake and clock requests five seconds to complete. A clock reply delayed by two seconds or more triggers a fresh measurement. Audio already in the buffer keeps playing. A network outage longer than the two second audio buffer can still cause silence.
+
+From SyrenApp on AMD64 Linux, build the player package and run the full gate with the matching native client:
+
+```sh
+podman build --output type=local,dest=build/debian linux/audio/snapclient
+podman build --build-arg ARCH=amd64 --output type=local,dest=build/debian linux/audio/snapclient
+dpkg-deb -x build/debian/snapclient_0.35.0-1+syren1_amd64.deb build/snapclient-test
+PATH="$PWD/build/snapclient-test/usr/bin:$PATH" python3 scripts/audio_gate.py
+```
+
+Each build runs `test_timeouts.py` against its packaged binary on loopback, using QEMU for ARM64 on AMD64. The tests delay the handshake and a regular clock reply by 2.5 seconds, check that the same connection survives, and withhold the next reply to check that a dead connection still closes. Use the ARM64 package on the Pis. Keep the original package for rollback.
 
 `smoke_pc_sender.py` runs the production PC capture process against a private PipeWire, Pulse and WirePlumber instance. Hardware discovery is disabled in that instance. It checks advancing silent capture, owner exit, owner heartbeat timeout, killed capture and desktop route restoration. Install WirePlumber 0.5 or later and Pulse utilities, including `parec`, for this check. The existing desktop sink must remain unchanged.
 

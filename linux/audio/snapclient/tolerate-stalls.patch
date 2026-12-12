@@ -1,0 +1,51 @@
+diff --git a/client/controller.cpp b/client/controller.cpp
+index 8edce18..dc1304a 100644
+--- a/client/controller.cpp
++++ b/client/controller.cpp
+@@ -86,6 +86,8 @@ using namespace player;
+
+ static constexpr auto LOG_TAG = "Controller";
+ static constexpr auto TIME_SYNC_INTERVAL = 1s;
++static constexpr auto REQUEST_TIMEOUT = 5s;
++static constexpr auto MAX_SYNC_DELAY = 2s;
+
+ Controller::Controller(boost::asio::io_context& io_context, const ClientSettings& settings)
+     : io_context_(io_context),
+@@ -343,8 +345,9 @@ void Controller::getNextMessage()
+ void Controller::sendTimeSyncMessage(int quick_syncs)
+ {
+     auto timeReq = std::make_shared<msg::Time>();
+-    clientConnection_->sendRequest<msg::Time>(timeReq, 2s,
+-                                              [this, quick_syncs](const boost::system::error_code& ec, const std::unique_ptr<msg::Time>& response) mutable
++    auto started = chronos::clk::now();
++    clientConnection_->sendRequest<msg::Time>(timeReq, REQUEST_TIMEOUT,
++                                              [this, quick_syncs, started](const boost::system::error_code& ec, const std::unique_ptr<msg::Time>& response) mutable
+     {
+         if (ec)
+         {
+@@ -352,10 +355,14 @@ void Controller::sendTimeSyncMessage(int quick_syncs)
+             reconnect();
+             return;
+         }
+-        else
++        if (chronos::clk::now() - started >= MAX_SYNC_DELAY)
+         {
+-            TimeProvider::getInstance().setDiff(response->latency, response->received - response->sent);
++            // Keep the stream but get a fresh clock sample after a network stall.
++            LOG(WARNING, LOG_TAG) << "Discarding late clock sample\n";
++            sendTimeSyncMessage(quick_syncs);
++            return;
+         }
++        TimeProvider::getInstance().setDiff(response->latency, response->received - response->sent);
+
+         std::chrono::microseconds next = TIME_SYNC_INTERVAL;
+         if (quick_syncs > 0)
+@@ -498,7 +505,7 @@ void Controller::worker()
+             if (settings_.server.auth.has_value())
+                 auth = msg::Hello::Auth{settings_.server.auth->scheme, settings_.server.auth->param};
+             auto hello = std::make_shared<msg::Hello>(macAddress, settings_.host_id, settings_.instance, auth);
+-            clientConnection_->sendRequest(hello, 2s, [this](const boost::system::error_code& ec, std::unique_ptr<msg::BaseMessage> response) mutable
++            clientConnection_->sendRequest(hello, REQUEST_TIMEOUT, [this](const boost::system::error_code& ec, std::unique_ptr<msg::BaseMessage> response) mutable
+             {
+                 if (ec)
+                 {

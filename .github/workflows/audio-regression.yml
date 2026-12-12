@@ -27,8 +27,25 @@ jobs:
         with:
           name: audio-software-evidence
           path: build/audio-gate/
+  snapclient:
+    name: Snapclient (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the Pulse client
+        run: docker build --build-arg ARCH=${{ matrix.arch }} --output type=local,dest=packages linux/audio/snapclient
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapclient-${{ matrix.arch }}
+          path: packages/snapclient_*.deb
+          if-no-files-found: error
   signal:
     name: Audio regression gate (signal)
+    needs: snapclient
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -37,13 +54,15 @@ jobs:
     steps:
       - name: Install isolated audio tools
         run: apt-get update && apt-get install -y git ca-certificates python3 pipewire pipewire-pulse pipewire-bin pulseaudio-utils dbus curl wireplumber
+      - uses: actions/download-artifact@v4
+        with:
+          name: snapclient-amd64
+          path: /tmp/snapclient
       - name: Install pinned native Snapcast tools
         run: |
-          curl -fL -o /tmp/snapclient.deb https://github.com/snapcast/snapcast/releases/download/v0.35.0/snapclient_0.35.0-1_amd64_trixie_with-pulse.deb
           curl -fL -o /tmp/snapserver.deb https://github.com/snapcast/snapcast/releases/download/v0.35.0/snapserver_0.35.0-1_amd64_trixie.deb
-          echo '862daa14b89275ed88d5bd5469f62392782b62ccd6ee32512425de0597a9561a  /tmp/snapclient.deb' | sha256sum --check
           echo '6a82325cf9eae68b75fb062491639cb31ec58288fe8930f53e86689e22a095da  /tmp/snapserver.deb' | sha256sum --check
-          apt-get install -y /tmp/snapclient.deb /tmp/snapserver.deb
+          apt-get install -y /tmp/snapclient/snapclient_*_amd64.deb /tmp/snapserver.deb
       - uses: actions/checkout@v4
       - name: Measure source isolation and handoff continuity
         run: dbus-run-session -- sh scripts/isolated_audio_gate.sh

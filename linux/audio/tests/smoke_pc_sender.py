@@ -52,6 +52,8 @@ def main():
         try:
             wait(lambda: subprocess.run(['pactl', 'info'], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
             pulse('load-module', 'module-null-sink', 'sink_name=fixture_previous')
+            # WirePlumber publishes the default route after Pulse starts accepting commands.
+            wait(lambda: pulse('get-default-sink') not in ('', '@DEFAULT_SINK@'))
             pulse('set-default-sink', 'fixture_previous')
             wait(lambda: pulse('get-default-sink') == 'fixture_previous')
             for mode in ('owner-exit', 'owner-timeout', 'capture-killed'):
