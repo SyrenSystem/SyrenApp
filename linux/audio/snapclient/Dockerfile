@@ -13,12 +13,12 @@ ARG REVISION=f12373479243e93a97237592d6a3703539ec41d5
 RUN git init && git fetch --depth 1 https://github.com/snapcast/snapcast.git "$REVISION" \
     && git checkout --detach "$REVISION" && cp -r extras/package/debian .
 COPY changelog debian/changelog
-COPY tolerate-stalls.patch /tmp/
-RUN git apply /tmp/tolerate-stalls.patch \
+COPY tolerate-stalls.patch sliding-buffer.patch /tmp/
+RUN git apply /tmp/tolerate-stalls.patch && git apply /tmp/sliding-buffer.patch \
     && echo >> debian/changelog \
     && python3 debian/changelog_md2deb.py changelog.md >> debian/changelog \
     && DH_OPTIONS=-psnapclient dpkg-architecture -a"$ARCH" -c make -f debian/rules \
-       CMAKEFLAGS="-DCMAKE_BUILD_TYPE=Release -DREVISION=syren1 -DBUILD_SERVER=OFF -DBUILD_WITH_PULSE=ON" binary
+       CMAKEFLAGS="-DCMAKE_BUILD_TYPE=Release -DREVISION=syren2 -DBUILD_SERVER=OFF -DBUILD_WITH_PULSE=ON" binary
 
 COPY test_timeouts.py /tmp/
 RUN dpkg-deb -x ../snapclient_*_"$ARCH".deb /tmp/client \

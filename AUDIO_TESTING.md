@@ -29,14 +29,16 @@ Version 3 additionally runs `smoke_sessions.py` with real Snapclient 0.35 Pulse 
 
 ### Snapclient on the players
 
-The `linux/audio/snapclient` build uses Snapcast 0.35.0 at revision `f1237347`. Its `syren1` patch gives handshake and clock requests five seconds to complete. A clock reply delayed by two seconds or more triggers a fresh measurement. Audio already in the buffer keeps playing. A network outage longer than the two second audio buffer can still cause silence.
+The `linux/audio/snapclient` build uses Snapcast 0.35.0 at revision `f1237347`. The `syren2` build gives handshake and clock requests five seconds to complete. A clock reply delayed by two seconds or more triggers a fresh measurement. Audio already in the buffer keeps playing. A network outage longer than the two second audio buffer can still cause silence.
+
+For Spotify, a fresh FLAC header clears the pending samples, resets the decoder and keeps the Pulse output connected. With the matching SyrenServer image, play a short track, wait for the buffer to fill, then skip, pause and resume. Measure both channels at `syren_output_bus`. Check for old audio after the change, a missing start or a full buffer delay. The image build also runs `smoke_sliding.py` with local tracks through the real player and Snapserver. It checks presentation times on the wire. Measure authenticated playback and acoustic latency separately.
 
 From SyrenApp on AMD64 Linux, build the player package and run the full gate with the matching native client:
 
 ```sh
 podman build --output type=local,dest=build/debian linux/audio/snapclient
 podman build --build-arg ARCH=amd64 --output type=local,dest=build/debian linux/audio/snapclient
-dpkg-deb -x build/debian/snapclient_0.35.0-1+syren1_amd64.deb build/snapclient-test
+dpkg-deb -x build/debian/snapclient_0.35.0-1+syren2_amd64.deb build/snapclient-test
 PATH="$PWD/build/snapclient-test/usr/bin:$PATH" python3 scripts/audio_gate.py
 ```
 

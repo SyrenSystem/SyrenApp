@@ -1,0 +1,101 @@
+diff --git a/client/controller.cpp b/client/controller.cpp
+index dc1304a..0bdd5a0 100644
+--- a/client/controller.cpp
++++ b/client/controller.cpp
+@@ -232,8 +232,6 @@ void Controller::getNextMessage()
+         {
+             headerChunk_ = msg::message_cast<msg::CodecHeader>(std::move(response));
+             decoder_.reset(nullptr);
+-            stream_ = nullptr;
+-            player_.reset(nullptr);
+ 
+             if (headerChunk_->codec == "pcm")
+                 decoder_ = make_unique<decoder::PcmDecoder>();
+@@ -254,7 +252,16 @@ void Controller::getNextMessage()
+             else
+                 throw SnapException("codec not supported: \"" + headerChunk_->codec + "\"");
+ 
+-            sampleFormat_ = decoder_->setHeader(headerChunk_.get());
++            auto format = decoder_->setHeader(headerChunk_.get());
++            if (stream_ && player_ && headerChunk_->codec == "flac" && format.toString() == sampleFormat_.toString())
++            {
++                // A new header cancels queued audio without closing the output.
++                stream_->restartPlayback();
++                return getNextMessage();
++            }
++            player_.reset();
++            stream_.reset();
++            sampleFormat_ = format;
+             LOG(INFO, LOG_TAG) << "Codec: " << headerChunk_->codec << ", sampleformat: " << sampleFormat_.toString() << "\n";
+ 
+             stream_ = make_shared<Stream>(sampleFormat_, settings_.player.sample_format);
+diff --git a/client/stream.cpp b/client/stream.cpp
+index 09b6c1e..8c631e2 100644
+--- a/client/stream.cpp
++++ b/client/stream.cpp
+@@ -106,6 +106,25 @@ void Stream::clearChunks()
+ }
+ 
+ 
++void Stream::restartPlayback()
++{
++    auto resampler = std::make_unique<Resampler>(in_format_, format_);
++    std::lock_guard<std::mutex> lock(mutex_);
++    while (chunks_.try_pop(chunk_))
++    {
++    }
++    chunk_.reset();
++    recent_.reset();
++    resampler_ = std::move(resampler);
++    resetBuffers();
++    median_ = shortMedian_ = 0;
++    correctAfterXFrames_ = 0;
++    playedFrames_ = 0;
++    hard_sync_ = true;
++    waitingForAudio_ = true;
++}
++
++
+ void Stream::addChunk(unique_ptr<msg::PcmChunk> chunk)
+ {
+     // drop chunk if it's too old. Just in case, this shouldn't happen.
+@@ -117,6 +136,7 @@ void Stream::addChunk(unique_ptr<msg::PcmChunk> chunk)
+     if (resampled)
+     {
+         std::lock_guard<std::mutex> lock(mutex_);
++        waitingForAudio_ = false;
+         recent_ = resampled;
+         chunks_.push(resampled);
+ 
+@@ -272,6 +292,11 @@ bool Stream::getPlayerChunk(void* outputBuffer, const cs::usec& outputBufferDacT
+     time_t now = time(nullptr);
+     if (!chunk_ && !chunks_.try_pop(chunk_))
+     {
++        if (waitingForAudio_)
++        {
++            memset(outputBuffer, 0, frames * format_.frameSize());
++            return true;
++        }
+         if (now != lastUpdate_)
+         {
+             lastUpdate_ = now;
+diff --git a/client/stream.hpp b/client/stream.hpp
+index 878d1bb..f3bba99 100644
+--- a/client/stream.hpp
++++ b/client/stream.hpp
+@@ -54,6 +54,7 @@ public:
+     void addChunk(std::unique_ptr<msg::PcmChunk> chunk);
+     /// Remove all chunks from the queue
+     void clearChunks();
++    void restartPlayback();
+ 
+     /// Get PCM data, which will be played out in "outputBufferDacTime" time
+     /// frame = (num_channels) * (1 sample in bytes) = (2 channels) * (2 bytes (16 bits) per sample) = 4 bytes (32 bits)
+@@ -137,6 +138,7 @@ private:
+     mutable std::mutex mutex_;
+ 
+     bool hard_sync_;
++    bool waitingForAudio_{false};
+ 
+     /// Log "failed to get chunk" only once per second
+     utils::logging::TimeConditional time_cond_;
